@@ -164,6 +164,16 @@ var (
 			return filepath.Join(dir, "_store"), nil
 		},
 	}
+
+	locksDir = requiredDir{
+		dir: func() (string, error) {
+			dir, err := configBaseDir.dir()
+			if err != nil {
+				return "", err
+			}
+			return filepath.Join(dir, "_locks"), nil
+		},
+	}
 )
 
 // CacheDir returns the cache directory.
@@ -174,6 +184,9 @@ func TemplatesDir() string { return templatesDir.Dir() }
 
 // LimaDir returns Lima directory.
 func LimaDir() string { return limaDir.Dir() }
+
+// LocksDir returns the directory for cross-profile lock files.
+func LocksDir() string { return locksDir.Dir() }
 
 const configFileName = "colima.yaml"
 
