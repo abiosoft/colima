@@ -111,6 +111,9 @@ func ValidateConfig(c config.Config) error {
 		return err
 	}
 
+	if len(c.PhysicalDisks) > 0 && !util.MacOS() {
+		return fmt.Errorf("physicalDisks is currently only supported on macOS")
+	}
 	if err := validatePhysicalDisks(c.PhysicalDisks, c.VMType); err != nil {
 		return err
 	}
@@ -152,17 +155,20 @@ func validateNetworkNat66Prefix(c config.Config) error {
 	return nil
 }
 
+// validatePhysicalDisks validates the physicalDisks configuration. It is
+// platform-independent so it can be unit-tested on any OS; the macOS-only
+// restriction is enforced by the caller (ValidateConfig).
 func validatePhysicalDisks(disks []config.PhysicalDisk, vmType string) error {
 	if len(disks) == 0 {
 		return nil
-	}
-	if !util.MacOS() {
-		return fmt.Errorf("physicalDisks is currently only supported on macOS")
 	}
 
 	validName := regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 	validDiskDevice := regexp.MustCompile(`^disk[0-9]+s[0-9]+$`)
 	validRawDiskDevice := regexp.MustCompile(`^rdisk[0-9]+s[0-9]+$`)
+	// Filesystem UUIDs are compared verbatim in the guest; allow the common
+	// hex/dash forms and nothing that could confuse the shell.
+	validFSUUID := regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 	seenNames := map[string]bool{}
 	seenDevices := map[string]string{}
 	seenGuestMounts := map[string]string{}
@@ -207,7 +213,9 @@ func validatePhysicalDisks(disks []config.PhysicalDisk, vmType string) error {
 		switch disk.Backend {
 		case "", "auto", "nbd":
 		case "vz":
-			if vmType != "vz" {
+			// An empty vmType is resolved later (and enforced at startup against
+			// the effective VM type), so only reject a conflicting explicit value.
+			if vmType != "" && vmType != "vz" {
 				return fmt.Errorf("physicalDisks.%s backend %q requires vmType: vz", disk.Name, disk.Backend)
 			}
 		default:
@@ -220,9 +228,21 @@ func validatePhysicalDisks(disks []config.PhysicalDisk, vmType string) error {
 			return fmt.Errorf("physicalDisks.%s fsType %q is unsupported", disk.Name, disk.FSType)
 		}
 
+		if disk.FSUUID != "" && !validFSUUID.MatchString(disk.FSUUID) {
+			return fmt.Errorf("physicalDisks.%s fsUUID %q has an invalid format", disk.Name, disk.FSUUID)
+		}
+
 		if disk.MountPoint != "" {
-			if !filepath.IsAbs(disk.MountPoint) {
-				return fmt.Errorf("physicalDisks.%s mountPoint must be absolute", disk.Name)
+			if !filepath.IsAbs(disk.MountPoint) || filepath.Clean(disk.MountPoint) != disk.MountPoint {
+				return fmt.Errorf("physicalDisks.%s mountPoint must be a cleaned absolute path", disk.Name)
+			}
+			// The in-guest setup unmounts and mounts over mountPoint, so it must
+			// stay inside /mnt/ to avoid covering system directories.
+			if !isUnderPath(disk.MountPoint, "/mnt/") {
+				return fmt.Errorf("physicalDisks.%s mountPoint must be under /mnt/ (got %q)", disk.Name, disk.MountPoint)
+			}
+			if existing, nested := findNestedMount(disk.MountPoint, seenGuestMounts); nested {
+				return fmt.Errorf("physicalDisks.%s mountPoint %q conflicts with nested mountPoint %q (physicalDisks.%s)", disk.Name, disk.MountPoint, existing, seenGuestMounts[existing])
 			}
 			if other := seenGuestMounts[disk.MountPoint]; other != "" {
 				return fmt.Errorf("physicalDisks.%s uses the same mountPoint as physicalDisks.%s", disk.Name, other)
@@ -237,8 +257,16 @@ func validatePhysicalDisks(disks []config.PhysicalDisk, vmType string) error {
 				return fmt.Errorf("physicalDisks.%s hostAccess.driver %q is unsupported", disk.Name, disk.HostAccess.Driver)
 			}
 			if disk.HostAccess.MountPoint != "" {
-				if !filepath.IsAbs(disk.HostAccess.MountPoint) {
-					return fmt.Errorf("physicalDisks.%s hostAccess.mountPoint must be absolute", disk.Name)
+				if !filepath.IsAbs(disk.HostAccess.MountPoint) || filepath.Clean(disk.HostAccess.MountPoint) != disk.HostAccess.MountPoint {
+					return fmt.Errorf("physicalDisks.%s hostAccess.mountPoint must be a cleaned absolute path", disk.Name)
+				}
+				// The host mount is performed with sudo, so it must stay inside
+				// /Volumes/ to avoid covering user directories.
+				if !isUnderPath(disk.HostAccess.MountPoint, "/Volumes/") {
+					return fmt.Errorf("physicalDisks.%s hostAccess.mountPoint must be under /Volumes/ (got %q)", disk.Name, disk.HostAccess.MountPoint)
+				}
+				if existing, nested := findNestedMount(disk.HostAccess.MountPoint, seenHostMounts); nested {
+					return fmt.Errorf("physicalDisks.%s hostAccess.mountPoint %q conflicts with nested mountPoint %q (physicalDisks.%s)", disk.Name, disk.HostAccess.MountPoint, existing, seenHostMounts[existing])
 				}
 				if other := seenHostMounts[disk.HostAccess.MountPoint]; other != "" {
 					return fmt.Errorf("physicalDisks.%s uses the same hostAccess.mountPoint as physicalDisks.%s", disk.Name, other)
@@ -249,6 +277,24 @@ func validatePhysicalDisks(disks []config.PhysicalDisk, vmType string) error {
 	}
 
 	return nil
+}
+
+// isUnderPath reports whether p is strictly inside the directory rootPrefix
+// (which must end with a slash), e.g. isUnderPath("/mnt/a", "/mnt/").
+func isUnderPath(p, rootPrefix string) bool {
+	return strings.HasPrefix(p, rootPrefix) && len(p) > len(rootPrefix)
+}
+
+// findNestedMount reports whether mountPoint is an ancestor or descendant of
+// any already-seen mount point (mounted over one another would be ambiguous).
+// It returns the conflicting existing mount point.
+func findNestedMount(mountPoint string, seen map[string]string) (string, bool) {
+	for existing := range seen {
+		if strings.HasPrefix(mountPoint, existing+"/") || strings.HasPrefix(existing, mountPoint+"/") {
+			return existing, true
+		}
+	}
+	return "", false
 }
 
 // Load loads the config.

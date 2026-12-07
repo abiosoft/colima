@@ -130,7 +130,7 @@ func (l *limaVM) Start(ctx context.Context, conf config.Config) error {
 		return nil
 	})
 
-	l.addPostStartActions(a, conf)
+	l.addPostStartActions(a, ctx, conf)
 
 	return a.Exec()
 }
@@ -192,7 +192,7 @@ func (l *limaVM) resume(ctx context.Context, conf config.Config) error {
 		return l.host.Run(limactl, "start", config.CurrentProfile().ID)
 	})
 
-	l.addPostStartActions(a, conf)
+	l.addPostStartActions(a, ctx, conf)
 
 	return a.Exec()
 }
@@ -217,8 +217,10 @@ func (l limaVM) Stop(ctx context.Context, force bool) error {
 	a.Stage("stopping")
 
 	conf, _ := configmanager.LoadInstance()
+	// Tear down guest- and host-visible physical disk state while the VM is
+	// still running, so filesystems are unmounted cleanly before the VM stops.
 	a.Add(func() error {
-		if err := l.stopPhysicalDisks(ctx, conf); err != nil {
+		if err := l.preparePhysicalDisksForShutdown(ctx, conf); err != nil {
 			log.Warnln(fmt.Errorf("error stopping physical disks: %w", err))
 		}
 		return nil
@@ -245,6 +247,16 @@ func (l limaVM) Stop(ctx context.Context, force bool) error {
 		return l.host.Run(limactl, "stop", config.CurrentProfile().ID)
 	})
 
+	// Remove host-side physical disk resources (tunnels, qemu-nbd) only after
+	// the VM has stopped, so a writable filesystem is never pulled out from
+	// under a live mount.
+	a.Add(func() error {
+		if err := l.teardownPhysicalDisks(conf); err != nil {
+			log.Warnln(fmt.Errorf("error tearing down physical disks: %w", err))
+		}
+		return nil
+	})
+
 	return a.Exec()
 }
 
@@ -253,7 +265,7 @@ func (l limaVM) Teardown(ctx context.Context) error {
 	conf, _ := configmanager.LoadInstance()
 
 	a.Add(func() error {
-		if err := l.stopPhysicalDisks(ctx, conf); err != nil {
+		if err := l.preparePhysicalDisksForShutdown(ctx, conf); err != nil {
 			l.Logger(ctx).Warnln(fmt.Errorf("error stopping physical disks: %w", err))
 		}
 		return nil
@@ -267,6 +279,13 @@ func (l limaVM) Teardown(ctx context.Context) error {
 
 	a.Add(func() error {
 		return l.host.Run(limactl, "delete", "--force", config.CurrentProfile().ID)
+	})
+
+	a.Add(func() error {
+		if err := l.teardownPhysicalDisks(conf); err != nil {
+			l.Logger(ctx).Warnln(fmt.Errorf("error tearing down physical disks: %w", err))
+		}
+		return nil
 	})
 
 	return a.Exec()
@@ -317,7 +336,7 @@ func (l limaVM) Arch() environment.Arch {
 	return environment.Arch(a)
 }
 
-func (l *limaVM) addPostStartActions(a *cli.ActiveCommandChain, conf config.Config) {
+func (l *limaVM) addPostStartActions(a *cli.ActiveCommandChain, ctx context.Context, conf config.Config) {
 	// setup dns
 	a.Add(func() error {
 		if err := l.setupDNS(conf); err != nil {
@@ -378,7 +397,7 @@ func (l *limaVM) addPostStartActions(a *cli.ActiveCommandChain, conf config.Conf
 
 	// attach physical block devices and mount optional host access.
 	a.Add(func() error {
-		if err := l.setupPhysicalDisks(context.Background(), conf); err != nil {
+		if err := l.setupPhysicalDisks(ctx, conf); err != nil {
 			return fmt.Errorf("error setting up physical disks: %w", err)
 		}
 		return nil

@@ -63,22 +63,27 @@ Colima uses `sudo` on macOS only for operations that require host root privilege
 | `device` | yes | macOS partition device, for example `/dev/disk0s6`. Whole disks are rejected. |
 | `rawDevice` | no | Raw device path. Defaults from `device`, for example `/dev/rdisk0s6`. |
 | `fsType` | no | `auto`, `ext4`, `xfs`, or `btrfs`. Defaults to `auto`. |
+| `fsUUID` | no | Expected filesystem UUID (as reported by `blkid -s UUID`). Verified in the VM before mounting; a mismatch (for example after `/dev/diskNsM` was reused by another disk) aborts startup instead of mounting the wrong partition. |
 | `writable` | no | Mount read-write when true. Defaults to read-only. |
-| `mountPoint` | no | VM mount point. Defaults to `/mnt/colima/physical/<name>`. |
+| `mountPoint` | no | VM mount point. Must be under `/mnt/`. Defaults to `/mnt/colima/physical/<name>`. |
 | `backend` | no | `auto`, `nbd`, or `vz`. Defaults to `auto`, currently resolved to `nbd`. |
 | `hostAccess.enabled` | no | Mount the VM filesystem back on macOS. |
 | `hostAccess.driver` | no | `nfs`. |
-| `hostAccess.mountPoint` | no | macOS mount point. Defaults to `/Volumes/Colima/<name>`. |
+| `hostAccess.mountPoint` | no | macOS mount point. Must be under `/Volumes/`. Defaults to `/Volumes/Colima/<name>`. |
 
 When `hostAccess.enabled` is true, keep `mountPoint` under `/mnt/colima/physical`. Colima exports `/mnt/colima/physical` as the NFSv4 pseudo-root and mounts the disk on macOS as `localhost:/<name>`.
+
+A device can only be attached by one Colima profile at a time. Colima keeps a global reservation per device under the Colima home directory (`_locks/physical-disks`); starting a second profile with the same device fails instead of risking writable-filesystem corruption.
 
 ## Backends
 
 ### NBD
 
-Colima uses `qemu-nbd` on macOS to expose the raw partition to the VM. The NBD service is bound to `127.0.0.1` and is reachable from the VM through an SSH reverse tunnel, not through the LAN.
+Colima uses `qemu-nbd` on macOS to expose the raw partition to the VM. The NBD service listens on a root-owned unix socket (under `/private/var/run`, cleared on reboot) and is reachable from the VM through an SSH reverse tunnel that forwards the guest port to that socket — never through a TCP port or the LAN. The socket is restricted to the current user, so no other local process can read or write the raw partition.
 
-Inside the VM, Colima connects the export to `/dev/nbdN`, verifies the filesystem type with `blkid`, and mounts it at `mountPoint`.
+Inside the VM, Colima connects the export to `/dev/nbdN`, verifies the filesystem type (and `fsUUID`, when set) with `blkid`, and mounts it at `mountPoint`. Read-only mounts use `noload`/`norecovery`/`nologreplay` for ext4/xfs/btrfs so a dirty journal is never replayed onto the disk.
+
+`nbd-client` is installed in the VM on demand, which requires VM network access.
 
 ### VZ
 
@@ -88,7 +93,7 @@ This backend requires:
 
 - `vmType: vz`
 - macOS 14 or newer
-- Lima 2.3.0 or newer (`v2.3.0-beta.1+`) with `libexec/lima/privileged/lima-privileged-block-device` installed under a root-owned, non-user-writable prefix (for example `/opt/lima`; see Lima's [block-device sudoers setup](https://lima-vm.io/docs/config/disk/#sudoers-setup))
+- Lima 2.3.0 or newer with `libexec/lima/privileged/lima-privileged-block-device` installed under a root-owned, non-user-writable prefix (for example `/opt/lima`; see Lima's [block-device sudoers setup](https://lima-vm.io/docs/config/disk/#sudoers-setup))
 - an installed Lima sudoers file generated with an explicit per-device `--block-device=/dev/diskNsM` grant for the current user
 
 Example Lima sudoers setup:
@@ -122,6 +127,8 @@ The script creates a temporary ext4 disk image, attaches it as a macOS disk imag
 ## Host Access
 
 When host access is enabled, Colima starts an NFS server in the VM and mounts it on macOS through an SSH local tunnel. macOS sees an NFS mount; the Linux VM remains the only machine mounting the physical filesystem directly.
+
+The NFS export uses `root_squash`, and the macOS mount uses `nosuid,nodev`. This prevents a local process that reaches the tunneled NFS port (for example through a userspace NFS client) from obtaining unchecked root access, and from executing setuid binaries or device nodes stored on the shared filesystem. Note that NFS `sec=sys` authentication still trusts the uid a client presents: on a multi-user Mac another local user could impersonate the uid that owns the mount. This is acceptable for single-user setups; do not rely on host access for isolation between untrusted local users.
 
 ## Troubleshooting
 
@@ -158,3 +165,6 @@ colima stop --force
 - `backend: vz` requires `vmType: vz` and Lima 2.3.0 or newer with secure VZ block-device support.
 - Writable mode requires the filesystem to be mounted by Colima only.
 - Host access requires the macOS NFS client and the VM NFS server.
+- A device can be used by only one Colima profile at a time (enforced by a global reservation).
+- The host SSH tunnels used for NBD and NFS host access are not supervised. After a sleep/wake cycle or a network change a tunnel can drop; the guest may see I/O errors (a read-write ext4 filesystem is remounted read-only) and the macOS NFS mount can hang. Recover with `colima restart`. The tunnels keep themselves alive with SSH keepalives, but a dead tunnel is not re-established automatically.
+- `nbd-client` and `nfs-kernel-server` are installed in the VM on first use, which requires VM network access.

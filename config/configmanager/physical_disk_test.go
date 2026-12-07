@@ -5,14 +5,11 @@ import (
 	"testing"
 
 	"github.com/abiosoft/colima/config"
-	"github.com/abiosoft/colima/util"
 )
 
 func TestValidatePhysicalDisks(t *testing.T) {
-	if !util.MacOS() {
-		t.Skip("physicalDisks validation is currently macOS-specific")
-	}
-
+	// validatePhysicalDisks is platform-independent; the macOS-only restriction
+	// is enforced by ValidateConfig, so these cases run on every platform.
 	tests := []struct {
 		name    string
 		vmType  string
@@ -61,6 +58,13 @@ func TestValidatePhysicalDisks(t *testing.T) {
 			},
 		},
 		{
+			name:   "vz backend with empty vmType deferred to startup",
+			vmType: "",
+			disks: []config.PhysicalDisk{
+				{Name: "src", Device: "/dev/disk0s6", Backend: "vz"},
+			},
+		},
+		{
 			name:   "vz backend requires vz vm",
 			vmType: "qemu",
 			disks: []config.PhysicalDisk{
@@ -100,6 +104,63 @@ func TestValidatePhysicalDisks(t *testing.T) {
 				{Name: "src", Device: "/dev/disk0s6", RawDevice: "/dev/rdisk0s2"},
 			},
 			wantErr: "rawDevice \"/dev/rdisk0s2\" must match device \"/dev/disk0s6\"",
+		},
+		{
+			name:   "guest mountPoint outside /mnt rejected",
+			vmType: "qemu",
+			disks: []config.PhysicalDisk{
+				{Name: "src", Device: "/dev/disk0s6", MountPoint: "/etc/physical"},
+			},
+			wantErr: "must be under /mnt/",
+		},
+		{
+			name:   "guest mountPoint not cleaned rejected",
+			vmType: "qemu",
+			disks: []config.PhysicalDisk{
+				{Name: "src", Device: "/dev/disk0s6", MountPoint: "/mnt/../etc"},
+			},
+			wantErr: "cleaned absolute path",
+		},
+		{
+			name:   "hostAccess mountPoint outside /Volumes rejected",
+			vmType: "qemu",
+			disks: []config.PhysicalDisk{
+				{Name: "src", Device: "/dev/disk0s6", HostAccess: config.PhysicalDiskHostAccess{Enabled: true, MountPoint: "/Users/me/disk"}},
+			},
+			wantErr: "must be under /Volumes/",
+		},
+		{
+			name:   "nested guest mountPoints rejected",
+			vmType: "qemu",
+			disks: []config.PhysicalDisk{
+				{Name: "one", Device: "/dev/disk0s6", MountPoint: "/mnt/data"},
+				{Name: "two", Device: "/dev/disk0s7", MountPoint: "/mnt/data/nested"},
+			},
+			wantErr: "conflicts with nested mountPoint",
+		},
+		{
+			name:   "nested host mountPoints rejected",
+			vmType: "qemu",
+			disks: []config.PhysicalDisk{
+				{Name: "one", Device: "/dev/disk0s6", HostAccess: config.PhysicalDiskHostAccess{Enabled: true, MountPoint: "/Volumes/Colima"}},
+				{Name: "two", Device: "/dev/disk0s7", HostAccess: config.PhysicalDiskHostAccess{Enabled: true, MountPoint: "/Volumes/Colima/src"}},
+			},
+			wantErr: "conflicts with nested mountPoint",
+		},
+		{
+			name:   "fsUUID accepted",
+			vmType: "qemu",
+			disks: []config.PhysicalDisk{
+				{Name: "src", Device: "/dev/disk0s6", FSUUID: "12345678-1234-1234-1234-123456789abc"},
+			},
+		},
+		{
+			name:   "invalid fsUUID rejected",
+			vmType: "qemu",
+			disks: []config.PhysicalDisk{
+				{Name: "src", Device: "/dev/disk0s6", FSUUID: "not a uuid; rm -rf /"},
+			},
+			wantErr: "fsUUID",
 		},
 	}
 

@@ -114,6 +114,7 @@ type PhysicalDisk struct {
 	Device     string                 `yaml:"device"`
 	RawDevice  string                 `yaml:"rawDevice,omitempty"`
 	FSType     string                 `yaml:"fsType,omitempty"`
+	FSUUID     string                 `yaml:"fsUUID,omitempty"`
 	Writable   bool                   `yaml:"writable"`
 	MountPoint string                 `yaml:"mountPoint,omitempty"`
 	Backend    string                 `yaml:"backend,omitempty"`

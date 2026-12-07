@@ -12,6 +12,13 @@ HOST_MOUNT="${HOST_MOUNT:-/Volumes/Colima/$PROFILE}"
 TMPDIR_ROOT="${TMPDIR_ROOT:-${TMPDIR:-/tmp}}"
 IMAGE_SIZE_MIB="${IMAGE_SIZE_MIB:-256}"
 VISUDO="${VISUDO:-/usr/sbin/visudo}"
+# Isolate Colima's config (and the Lima home derived from it) so the test never
+# reads or removes the user's real COLIMA_HOME. Always use a fresh, short path:
+# Lima creates unix sockets under it and macOS limits sun_path to 104 bytes,
+# which the long $TMPDIR prefix would exceed. Only this directory is removed.
+E2E_COLIMA_HOME="$(mktemp -d /tmp/colima-vz-e2e.XXXXXX)"
+COLIMA_HOME="$E2E_COLIMA_HOME"
+export COLIMA_HOME
 
 tmpdir=""
 image=""
@@ -61,6 +68,9 @@ cleanup() {
 
 	if [ -n "$profile_dir" ]; then
 		rm -rf "$profile_dir"
+	fi
+	if [ -n "$E2E_COLIMA_HOME" ]; then
+		rm -rf "$E2E_COLIMA_HOME"
 	fi
 	if [ -n "$tmpdir" ]; then
 		rm -rf "$tmpdir"
@@ -204,7 +214,7 @@ EOF
 write_profile_config() {
 	log "writing Colima profile $PROFILE"
 
-	profile_dir="$HOME/.config/colima/$PROFILE"
+	profile_dir="$COLIMA_HOME/$PROFILE"
 	mkdir -p "$profile_dir"
 	cat >"$profile_dir/colima.yaml" <<EOF
 vmType: vz
