@@ -130,6 +130,18 @@ When host access is enabled, Colima starts an NFS server in the VM and mounts it
 
 The NFS export uses `root_squash`, and the macOS mount uses `nosuid,nodev`. This prevents a local process that reaches the tunneled NFS port (for example through a userspace NFS client) from obtaining unchecked root access, and from executing setuid binaries or device nodes stored on the shared filesystem. Note that NFS `sec=sys` authentication still trusts the uid a client presents: on a multi-user Mac another local user could impersonate the uid that owns the mount. This is acceptable for single-user setups; do not rely on host access for isolation between untrusted local users.
 
+## Autostart
+
+Physical disks and their macOS host access are set up by `colima start`. To keep them available without a manual start after every login, register the profile with launchd:
+
+```sh
+colima -p ssd autostart enable    # start this profile at login (and now)
+colima -p ssd autostart status    # check whether it is registered
+colima -p ssd autostart disable   # remove the login agent
+```
+
+`enable` installs a launchd LaunchAgent at `~/Library/LaunchAgents/dev.colima.autostart.<profile>.plist` that runs `colima -p <profile> start` at user login; because the agent has `RunAtLoad`, enabling it also starts the profile immediately. The agent's output goes to `<profile config dir>/autostart.log`. Autostart runs at login (not before login), and `colima delete` removes the agent for the deleted profile. This is macOS-only.
+
 ## Troubleshooting
 
 Check the partition identity on macOS:

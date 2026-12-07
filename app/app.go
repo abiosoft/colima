@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/abiosoft/colima/autostart"
 	"github.com/abiosoft/colima/cli"
 	"github.com/abiosoft/colima/config"
 	"github.com/abiosoft/colima/config/configmanager"
@@ -275,6 +276,11 @@ func (c colimaApp) Delete(data, force bool) error {
 	// teardown vm
 	if err := c.guest.Teardown(ctx); err != nil {
 		return fmt.Errorf("error during teardown of vm: %w", err)
+	}
+
+	// a deleted profile must not be started at login anymore
+	if err := autostart.Uninstall(config.CurrentProfile().ShortName); err != nil {
+		log.Warnln(fmt.Errorf("error removing autostart agent: %w", err))
 	}
 
 	// delete configs
