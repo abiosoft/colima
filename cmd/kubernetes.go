@@ -6,6 +6,7 @@ import (
 
 	"github.com/abiosoft/colima/cmd/root"
 	"github.com/abiosoft/colima/config"
+	"github.com/abiosoft/colima/config/configmanager"
 	"github.com/abiosoft/colima/environment/container/kubernetes"
 
 	"github.com/spf13/cobra"
@@ -37,6 +38,9 @@ var kubernetesStartCmd = &cobra.Command{
 	Long:  `Start the Kubernetes cluster.`,
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if err := assertKubernetesSupported(); err != nil {
+			return err
+		}
 		app := newApp()
 		k, err := app.Kubernetes()
 		if err != nil {
@@ -105,6 +109,9 @@ will be deleted.
 The Kubernetes images are cached making the startup (after reset) much faster.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if err := assertKubernetesSupported(); err != nil {
+			return err
+		}
 		app := newApp()
 		k, err := app.Kubernetes()
 		if err != nil {
@@ -126,6 +133,14 @@ The Kubernetes images are cached making the startup (after reset) much faster.`,
 
 		return nil
 	},
+}
+
+// assertKubernetesSupported refuses Kubernetes on an ac instance.
+func assertKubernetesSupported() error {
+	if conf, _ := configmanager.LoadInstance(); conf.VMType == "ac" {
+		return fmt.Errorf("kubernetes is not supported with vmType 'ac'")
+	}
+	return nil
 }
 
 func init() {

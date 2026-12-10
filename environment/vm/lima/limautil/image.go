@@ -67,6 +67,16 @@ func findImage(arch environment.Arch, runtime string) (f limaconfig.File, err er
 	return img, nil
 }
 
+// ACImage returns the OCI image of a vmType ac instance for runtime, for arch.
+// The images are multi-arch and have the runtime preinstalled.
+func ACImage(arch environment.Arch, runtime string) limaconfig.File {
+	location := "oci://ghcr.io/soylent-io/lima-driver-ac/ubuntu:26.04"
+	if runtime == "docker" {
+		location += "-docker"
+	}
+	return limaconfig.File{Location: location, Arch: arch}
+}
+
 // Image returns the details of the disk image to download for the arch and runtime.
 func Image(arch environment.Arch, runtime string) (limaconfig.File, error) {
 	return findImage(arch, runtime)

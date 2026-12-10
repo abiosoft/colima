@@ -144,7 +144,7 @@ func (c colimaApp) Start(conf config.Config) error {
 	c.runProvisionScripts(conf, config.ProvisionModeReady)
 
 	// persist the current runtime
-	if err := c.setRuntime(conf.Runtime); err != nil {
+	if err := c.setRuntime(conf.Runtime, conf.VMType != "ac"); err != nil {
 		log.Error(fmt.Errorf("error persisting runtime settings: %w", err))
 	}
 
@@ -229,6 +229,16 @@ func (c colimaApp) Delete(data, force bool) error {
 
 	s, _ := store.Load()
 	diskInUse := s.DiskFormatted
+	// an ac instance keeps container data on its root disk, even with a leftover runtime disk
+	dataPreserved := diskInUse
+	conf, err := configmanager.LoadInstance()
+	if err != nil || conf.Empty() {
+		// state is missing if the first start failed
+		conf, _ = configmanager.Load()
+	}
+	if conf.VMType == "ac" {
+		dataPreserved = false
+	}
 
 	if !force {
 		y := cli.Prompt("are you sure you want to delete " + config.CurrentProfile().DisplayName + " and all settings")
@@ -238,7 +248,7 @@ func (c colimaApp) Delete(data, force bool) error {
 
 		// runtime disk not in use or data deletion is requested,
 		// deletion deletes all data, warn accordingly.
-		if !diskInUse || data {
+		if !dataPreserved || data {
 			if y := confirmContainerDestruction(); !y {
 				return nil
 			}
@@ -386,7 +396,13 @@ func (c colimaApp) getStatus() (status statusInfo, err error) {
 	status.Arch = string(c.guest.Arch())
 	status.Runtime = currentRuntime
 	status.MountType = conf.MountType
-	ipAddress := limautil.IPAddress(config.CurrentProfile().ID)
+	var ipAddress string
+	if conf.VMType == "ac" {
+		// an ac instance has its own address on container's network
+		ipAddress = limautil.InternalIPAddress(config.CurrentProfile().ID)
+	} else {
+		ipAddress = limautil.IPAddress(config.CurrentProfile().ID)
+	}
 	if ipAddress != "127.0.0.1" {
 		status.IPAddress = ipAddress
 	}
@@ -516,10 +532,11 @@ func (c colimaApp) currentRuntime(ctx context.Context) (string, error) {
 	return r, nil
 }
 
-func (c colimaApp) setRuntime(runtime string) error {
+// setRuntime persists runtime; runtimeDisk is false when the VM does not use the runtime disk.
+func (c colimaApp) setRuntime(runtime string, runtimeDisk bool) error {
 	err := store.Set(func(s *store.Store) {
 		// update runtime if runtime disk is in use
-		if s.DiskFormatted {
+		if runtimeDisk && s.DiskFormatted {
 			s.DiskRuntime = runtime
 		}
 	})

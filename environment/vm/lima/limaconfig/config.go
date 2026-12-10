@@ -87,6 +87,7 @@ const (
 	NINEP    MountType = "9p"
 	VIRTIOFS MountType = "virtiofs"
 
+	AC      VMType = "ac"
 	Krunkit VMType = "krunkit"
 	QEMU    VMType = "qemu"
 	VZ      VMType = "vz"

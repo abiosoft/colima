@@ -4,6 +4,7 @@
   - [How does Colima compare to Lima?](#how-does-colima-compare-to-lima)
   - [Are Apple Silicon Macs supported?](#are-apple-silicon-macs-supported)
   - [Are AI workloads supported?](#are-ai-workloads-supported)
+  - [How do I run Colima as an Apple container?](#how-do-i-run-colima-as-an-apple-container)
   - [Are older macOS versions supported?](#are-older-macos-versions-supported)
   - [Does Colima support autostart?](#does-colima-support-autostart)
   - [Can config file be used instead of cli flags?](#can-config-file-be-used-instead-of-cli-flags)
@@ -97,6 +98,25 @@ colima model run ollama://tinyllama
 ```
 
 For more options, run `colima model --help`.
+
+## How do I run Colima as an Apple container?
+
+On macOS 26, Colima can run its VM as an [Apple container](https://github.com/apple/container)
+with the experimental `ac` VM type, through Lima's external driver
+[lima-driver-ac](https://github.com/soylent-io/lima-driver-ac). Install `container` and the
+driver, then:
+
+```sh
+colima start --vm-type ac --runtime docker
+```
+
+Only the `docker` and `none` runtimes are supported, for the host architecture, with `virtiofs`
+or `sshfs` mounts. The VM is on `container`'s network with its own address, so
+`--network-address` and `network.hostAddresses` are not supported. Published ports
+(`docker run -p`) are forwarded to the Mac; this needs lima-driver-ac v0.1.3 or later, which boots
+its own guest kernel.
+`container` sizes the disk; `--disk` and `--root-disk` do not apply. Kubernetes, network subnet,
+custom DNS and `diskImageMirror` are not supported; `--disk-image` takes an `oci://` image reference.
 
 ## Are older macOS versions supported?
 

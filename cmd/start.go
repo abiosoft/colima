@@ -175,6 +175,9 @@ func init() {
 	if util.MacOS13OrNewerOnArm() {
 		vmTypes = append(vmTypes, "krunkit")
 	}
+	if util.MacOS26OrNewer() {
+		vmTypes = append(vmTypes, "ac")
+	}
 	types := strings.Join(vmTypes, ", ")
 
 	saveConfigDefault := true
@@ -193,7 +196,7 @@ func init() {
 	startCmd.Flags().StringVarP(&startCmdArgs.Arch, "arch", "a", defaultArch, "architecture (aarch64, x86_64)")
 	startCmd.Flags().BoolVarP(&startCmdArgs.Flags.Foreground, "foreground", "f", false, "Keep colima in the foreground")
 	startCmd.Flags().StringVar(&startCmdArgs.Hostname, "hostname", "", "custom hostname for the virtual machine")
-	startCmd.Flags().StringVarP(&startCmdArgs.DiskImage, "disk-image", "i", "", "file path to a custom disk image")
+	startCmd.Flags().StringVarP(&startCmdArgs.DiskImage, "disk-image", "i", "", "file path to a custom disk image (oci:// image reference for vm-type ac)")
 	startCmd.Flags().StringVar(&startCmdArgs.DiskImageMirror, "disk-image-mirror", "", "mirror URL to replace the https://github.com prefix when downloading disk images")
 	startCmd.Flags().BoolVar(&startCmdArgs.Flags.ForceDiskImage, "force-disk-image", false, "load unsupported disk image")
 	startCmd.Flags().BoolVar(&startCmdArgs.Flags.Template, "template", true, "use the template file for initial configuration")
@@ -349,7 +352,7 @@ func setFlagDefaults(cmd *cobra.Command) {
 
 	if util.MacOS13OrNewer() {
 		// changing to vz implies changing mount type to virtiofs
-		if cmd.Flag("vm-type").Changed && startCmdArgs.VMType == "vz" && !cmd.Flag("mount-type").Changed {
+		if cmd.Flag("vm-type").Changed && (startCmdArgs.VMType == "vz" || startCmdArgs.VMType == "ac") && !cmd.Flag("mount-type").Changed {
 			startCmdArgs.MountType = "virtiofs"
 			cmd.Flag("mount-type").Changed = true
 		}
@@ -358,7 +361,7 @@ func setFlagDefaults(cmd *cobra.Command) {
 	// mount type
 	{
 		// convert mount type for qemu
-		if startCmdArgs.VMType != "vz" && startCmdArgs.VMType != "krunkit" && startCmdArgs.MountType == defaultMountTypeVZ {
+		if startCmdArgs.VMType != "vz" && startCmdArgs.VMType != "krunkit" && startCmdArgs.VMType != "ac" && startCmdArgs.MountType == defaultMountTypeVZ {
 			startCmdArgs.MountType = defaultMountTypeQEMU
 			if cmd.Flag("mount-type").Changed {
 				log.Warnf("%s is only available for 'vz' vmType, using %s", defaultMountTypeVZ, defaultMountTypeQEMU)
@@ -371,11 +374,11 @@ func setFlagDefaults(cmd *cobra.Command) {
 				log.Warnf("9p is only available for 'qemu' vmType, using %s", defaultMountTypeVZ)
 			}
 		}
-		// convert mount type for krunkit
-		if startCmdArgs.VMType == "krunkit" && startCmdArgs.MountType == "9p" {
+		// convert mount type for krunkit and ac
+		if (startCmdArgs.VMType == "krunkit" || startCmdArgs.VMType == "ac") && startCmdArgs.MountType == "9p" {
 			startCmdArgs.MountType = "virtiofs"
 			if cmd.Flag("mount-type").Changed {
-				log.Warnf("9p is not supported for 'krunkit' vmType, using virtiofs")
+				log.Warnf("9p is not supported for '%s' vmType, using virtiofs", startCmdArgs.VMType)
 			}
 		}
 	}
@@ -411,7 +414,7 @@ func setConfigDefaults(conf *config.Config) {
 
 	if conf.MountType == "" {
 		conf.MountType = defaultMountTypeQEMU
-		if util.MacOS13OrNewer() && conf.VMType == "vz" {
+		if util.MacOS13OrNewer() && (conf.VMType == "vz" || conf.VMType == "ac") {
 			conf.MountType = defaultMountTypeVZ
 		}
 	}

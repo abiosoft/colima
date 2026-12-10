@@ -163,11 +163,13 @@ forwardAgent: false
 # Default: {}
 docker: {}
 
-# Virtual Machine type (krunkit, qemu, vz)
+# Virtual Machine type (krunkit, qemu, vz, ac)
 # NOTE: this is macOS 13 only. For Linux and macOS <13.0, qemu is always used.
 #
 # vz is macOS virtualization framework and requires macOS 13.
 # krunkit runs super‑light VMs on macOS/ARM64 with a focus on GPU access. It is experimental.
+# ac runs the VM as an Apple container (requires macOS 26, Apple's `container` and
+# lima-driver-ac). Runtimes docker and none only. It is experimental.
 #
 # NOTE: value cannot be changed after virtual machine is created.
 # Default: qemu
@@ -195,7 +197,7 @@ nestedVirtualization: false
 
 # Volume mount driver for the virtual machine (virtiofs, 9p, sshfs).
 #
-# virtiofs is limited to macOS and vmType `vz`. It is the fastest of the options.
+# virtiofs is limited to macOS and vmTypes `vz`, `krunkit` and `ac`. It is the fastest of the options.
 #
 # 9p is the recommended and the most stable option for vmType `qemu`.
 #
@@ -275,6 +277,7 @@ mounts: []
 # When not specified, Colima downloads an appropriate disk image from Github at
 # https://github.com/abiosoft/colima-core/releases.
 # The file path to a custom disk image can be specified to override the behaviour.
+# For vmType `ac`, an OCI image reference (oci://...) is required instead.
 #
 # Default: ""
 diskImage: ""

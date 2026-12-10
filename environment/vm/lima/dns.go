@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/abiosoft/colima/config"
+	"github.com/abiosoft/colima/environment/vm/lima/limaconfig"
 	"github.com/abiosoft/colima/environment/vm/lima/limautil"
 )
 
@@ -20,7 +21,8 @@ func hasDnsmasq(l *limaVM) bool {
 }
 
 func (l *limaVM) setupDNS(conf config.Config) error {
-	if !hasDnsmasq(l) {
+	// dnsmasq forwards to the user-v2 gateway, which an ac instance does not have
+	if l.limaConf.VMType == limaconfig.AC || !hasDnsmasq(l) {
 		// older image still using systemd-resolved
 		// ignore
 		return nil

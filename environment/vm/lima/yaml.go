@@ -22,7 +22,7 @@ import (
 )
 
 // limaVMType returns the VM type Lima will actually use for conf.
-// It is qemu except when vz or krunkit is chosen, supported by the OS,
+// It is qemu except when vz, krunkit or ac is chosen, supported by the OS,
 // and the guest architecture matches the host.
 func limaVMType(conf config.Config) limaconfig.VMType {
 	sameArchitecture := environment.HostArch() == environment.Arch(conf.Arch).Value()
@@ -35,6 +35,11 @@ func limaVMType(conf config.Config) limaconfig.VMType {
 	// when krunkit is chosen and OS version supports it
 	if util.MacOS13OrNewerOnArm() && conf.VMType == limaconfig.Krunkit && sameArchitecture {
 		return limaconfig.Krunkit
+	}
+
+	// when ac (Apple container) is chosen and OS version supports it
+	if util.MacOS26OrNewer() && conf.VMType == limaconfig.AC && sameArchitecture {
+		return limaconfig.AC
 	}
 
 	return limaconfig.QEMU
@@ -80,7 +85,7 @@ func newConf(ctx context.Context, conf config.Config) (l limaconfig.Config, err 
 	if conf.Memory > 0 {
 		l.Memory = fmt.Sprintf("%dMiB", uint32(conf.Memory*1024))
 	}
-	if conf.RootDisk > 0 {
+	if conf.RootDisk > 0 && hasRuntimeDisk(l.VMType) {
 		l.Disk = fmt.Sprintf("%dGiB", conf.RootDisk)
 	}
 	l.SSH = limaconfig.SSH{LocalPort: conf.SSHPort, LoadDotSSHPubKeys: false, ForwardAgent: conf.ForwardAgent}
@@ -142,10 +147,18 @@ func newConf(ctx context.Context, conf config.Config) (l limaconfig.Config, err 
 			Script: "hostnamectl set-hostname " + hostname,
 		})
 
+		// an ac instance uses container's DNS server, which does not know host.docker.internal
+		if l.VMType == limaconfig.AC {
+			l.Provision = append(l.Provision, limaconfig.Provision{
+				Mode:   limaconfig.ProvisionModeSystem,
+				Script: `sed -i '/[[:space:]]host\.docker\.internal$/d' /etc/hosts && awk '$2 == "host.lima.internal" {print $1 "\thost.docker.internal"; exit}' /etc/hosts >>/etc/hosts`,
+			})
+		}
+
 	}
 
-	// network setup
-	{
+	// network setup; an ac instance is on container's network, with its own address
+	if l.VMType != limaconfig.AC {
 		l.Networks = append(l.Networks, limaconfig.Network{
 			Lima: "user-v2",
 		})
@@ -353,7 +366,7 @@ func newConf(ctx context.Context, conf config.Config) (l limaconfig.Config, err 
 	case "ssh", "sshfs", "reversessh", "reverse-ssh", "reversesshfs", limaconfig.REVSSHFS:
 		l.MountType = limaconfig.REVSSHFS
 	default:
-		if l.VMType == limaconfig.VZ {
+		if l.VMType == limaconfig.VZ || l.VMType == limaconfig.AC {
 			l.MountType = limaconfig.VIRTIOFS
 		} else { // qemu
 			l.MountType = limaconfig.NINEP
@@ -380,10 +393,12 @@ func newConf(ctx context.Context, conf config.Config) (l limaconfig.Config, err 
 	}
 
 	// grow partition in case disk size has increased
-	l.Provision = append(l.Provision, limaconfig.Provision{
-		Mode:   limaconfig.ProvisionModeSystem,
-		Script: "resize2fs " + diskByLabelPath(config.CurrentProfile().ID) + " || true",
-	})
+	if hasRuntimeDisk(l.VMType) {
+		l.Provision = append(l.Provision, limaconfig.Provision{
+			Mode:   limaconfig.ProvisionModeSystem,
+			Script: "resize2fs " + diskByLabelPath(config.CurrentProfile().ID) + " || true",
+		})
+	}
 
 	/* end */
 

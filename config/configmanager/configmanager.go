@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/abiosoft/colima/config"
+	"github.com/abiosoft/colima/environment"
 	"github.com/abiosoft/colima/util"
 	"github.com/abiosoft/colima/util/yamlutil"
 	"gopkg.in/yaml.v3"
@@ -65,6 +66,9 @@ func ValidateConfig(c config.Config) error {
 	if util.MacOS13OrNewerOnArm() {
 		validVMTypes["krunkit"] = true
 	}
+	if util.MacOS26OrNewer() {
+		validVMTypes["ac"] = true
+	}
 	if c.VMType == "krunkit" && !util.MacOS13OrNewerOnArm() {
 		return fmt.Errorf("vmType 'krunkit' is only available on macOS with Apple Silicon")
 	}
@@ -78,6 +82,11 @@ func ValidateConfig(c config.Config) error {
 	}
 	if c.VMType == "krunkit" {
 		if err := util.AssertKrunkit(); err != nil {
+			return fmt.Errorf("cannot use vmType: '%s', error: %w", c.VMType, err)
+		}
+	}
+	if c.VMType == "ac" {
+		if err := validateAC(c); err != nil {
 			return fmt.Errorf("cannot use vmType: '%s', error: %w", c.VMType, err)
 		}
 	}
@@ -109,6 +118,48 @@ func ValidateConfig(c config.Config) error {
 		return err
 	}
 
+	return nil
+}
+
+// validateAC checks the settings vmType 'ac' (Apple container through lima-driver-ac)
+// does not support.
+func validateAC(c config.Config) error {
+	if c.Arch != "" && environment.Arch(c.Arch).Value() != environment.HostArch() {
+		return fmt.Errorf("arch %q: only the host architecture is supported", c.Arch)
+	}
+	if c.Runtime != "docker" && !environment.IsNoneRuntime(c.Runtime) {
+		return fmt.Errorf("runtime %q: only 'docker' and 'none' are supported", c.Runtime)
+	}
+	if c.Kubernetes.Enabled {
+		return fmt.Errorf("kubernetes is not supported")
+	}
+	if c.MountType == "9p" {
+		return fmt.Errorf("mountType '9p' is not supported, use 'virtiofs' or 'sshfs'")
+	}
+	if c.Network.Address || c.Network.Mode == "bridged" {
+		return fmt.Errorf("network address and bridged mode are not supported; the instance has its own address on container's network")
+	}
+	if c.Network.HostAddresses {
+		return fmt.Errorf("network hostAddresses is not supported; host addresses would shadow container's network in the VM")
+	}
+	if c.Network.Subnet != "" || c.Network.NAT66Prefix != nil {
+		return fmt.Errorf("network subnet and nat66Prefix are not supported; the instance is on container's network")
+	}
+	if c.DiskImage != "" && !strings.HasPrefix(c.DiskImage, "oci://") {
+		return fmt.Errorf("diskImage must be an OCI image reference (oci://...)")
+	}
+	// the guest uses container's DNS server, not Lima's host resolver
+	if len(c.Network.DNSResolvers) > 0 {
+		return fmt.Errorf("custom DNS resolvers are not supported")
+	}
+	for host, target := range c.Network.DNSHosts {
+		if host != "host.docker.internal" || target != "host.lima.internal" {
+			return fmt.Errorf("dnsHosts are not supported")
+		}
+	}
+	if c.DiskImageMirror != "" {
+		return fmt.Errorf("diskImageMirror is not supported; container pulls the OCI image")
+	}
 	return nil
 }
 
