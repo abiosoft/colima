@@ -24,8 +24,12 @@ import (
 //go:embed disk.sh
 var diskScript string
 
+// hasRuntimeDisk reports whether instances of vmType get a runtime data disk and a sized
+// root disk; an ac instance keeps container data on its root disk, sized by container.
+func hasRuntimeDisk(vmType limaconfig.VMType) bool { return vmType != limaconfig.AC }
+
 func (l *limaVM) createRuntimeDisk(conf config.Config) error {
-	if environment.IsNoneRuntime(conf.Runtime) {
+	if environment.IsNoneRuntime(conf.Runtime) || !hasRuntimeDisk(l.limaConf.VMType) {
 		// runtime disk is not required when no runtime is in use
 		return nil
 	}
@@ -59,6 +63,9 @@ func (l *limaVM) createRuntimeDisk(conf config.Config) error {
 }
 
 func (l *limaVM) useRuntimeDisk(conf config.Config) {
+	if !hasRuntimeDisk(l.limaConf.VMType) {
+		return
+	}
 	if !limautil.HasDisk() {
 		l.limaConf.Disk = config.Disk(conf.Disk).GiB()
 		return
@@ -145,6 +152,16 @@ func (l *limaVM) mountRuntimeDisk(conf config.Config, format bool) {
 func (l *limaVM) downloadDiskImage(ctx context.Context, conf config.Config) error {
 	log := l.Logger(ctx)
 
+	// an ac instance starts from an OCI image that container pulls
+	if l.limaConf.VMType == limaconfig.AC {
+		image := limautil.ACImage(l.limaConf.Arch, conf.Runtime)
+		if conf.DiskImage != "" {
+			image.Location = conf.DiskImage
+		}
+		l.limaConf.Images = []limaconfig.File{image}
+		return nil
+	}
+
 	// use a user specified disk image
 	if conf.DiskImage != "" {
 		if _, err := os.Stat(conf.DiskImage); err != nil {
@@ -204,6 +221,9 @@ func (l *limaVM) setDiskImage() error {
 
 func (l *limaVM) syncDiskSize(ctx context.Context, conf config.Config) config.Config {
 	log := l.Logger(ctx)
+	if !hasRuntimeDisk(limaVMType(conf)) {
+		return conf
+	}
 	instance, err := configmanager.LoadInstance()
 	if err != nil {
 		// instance config missing, ignore

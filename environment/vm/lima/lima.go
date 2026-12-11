@@ -309,8 +309,9 @@ func (l *limaVM) addPostStartActions(a *cli.ActiveCommandChain, conf config.Conf
 
 	// cross-platform emulation
 	a.Add(func() error {
-		// use binfmt when emulation is disabled i.e. host arch
-		if conf.Binfmt != nil && *conf.Binfmt {
+		// use binfmt when emulation is disabled i.e. host arch;
+		// an ac instance runs the host arch only, and its image has no binfmt
+		if conf.Binfmt != nil && *conf.Binfmt && l.limaConf.VMType != limaconfig.AC {
 			if arch := environment.HostArch(); arch == environment.Arch(conf.Arch).Value() {
 				if err := core.SetupBinfmt(l.host, l, environment.Arch(conf.Arch)); err != nil {
 					logrus.Warn(fmt.Errorf("unable to enable qemu %s emulation: %w", arch, err))
@@ -375,6 +376,9 @@ func (l *limaVM) addPostStartActions(a *cli.ActiveCommandChain, conf config.Conf
 }
 
 func (l *limaVM) assertQemu() error {
+	if l.limaConf.VMType == limaconfig.AC {
+		return limautil.AssertACDriver()
+	}
 	// assert qemu requirement
 	sameArchitecture := environment.HostArch() == l.limaConf.Arch
 	if err := util.AssertQemuImg(); err != nil && l.limaConf.VMType == limaconfig.QEMU {

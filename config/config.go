@@ -150,6 +150,8 @@ func (c Config) DriverLabel() string {
 		return "macOS Virtualization.Framework"
 	} else if util.MacOS13OrNewerOnArm() && c.VMType == "krunkit" {
 		return "Krunkit"
+	} else if util.MacOS26OrNewer() && c.VMType == "ac" {
+		return "Apple Container"
 	}
 	return "QEMU"
 }

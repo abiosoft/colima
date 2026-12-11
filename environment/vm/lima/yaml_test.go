@@ -137,6 +137,10 @@ func Test_limaVMType(t *testing.T) {
 	if util.MacOS13OrNewerOnArm() {
 		krunkit = limaconfig.Krunkit
 	}
+	ac := limaconfig.QEMU
+	if util.MacOS26OrNewer() {
+		ac = limaconfig.AC
+	}
 
 	tests := []struct {
 		vmType string
@@ -146,10 +150,12 @@ func Test_limaVMType(t *testing.T) {
 		{vmType: limaconfig.QEMU, arch: hostArch, want: limaconfig.QEMU},
 		{vmType: limaconfig.VZ, arch: hostArch, want: vz},
 		{vmType: limaconfig.Krunkit, arch: hostArch, want: krunkit},
+		{vmType: limaconfig.AC, arch: hostArch, want: ac},
 		// vz and krunkit cannot emulate a foreign architecture, qemu is used instead
 		{vmType: limaconfig.QEMU, arch: foreignArch, want: limaconfig.QEMU},
 		{vmType: limaconfig.VZ, arch: foreignArch, want: limaconfig.QEMU},
 		{vmType: limaconfig.Krunkit, arch: foreignArch, want: limaconfig.QEMU},
+		{vmType: limaconfig.AC, arch: foreignArch, want: limaconfig.QEMU},
 	}
 	for _, tt := range tests {
 		t.Run(tt.vmType+"_"+string(tt.arch), func(t *testing.T) {
