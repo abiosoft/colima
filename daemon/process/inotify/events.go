@@ -54,7 +54,9 @@ func (f *inotifyProcess) handleEvents(ctx context.Context, watcher dirWatcher) e
 
 		// exit signal
 		case <-ctx.Done():
-			close(mod)
+			// Do not close mod: watcher goroutines send on it, and a send
+			// racing with shutdown would panic on the closed channel.
+			// Watchers observe ctx cancellation and stop sending.
 			return ctx.Err()
 
 		// watch only container volumes
