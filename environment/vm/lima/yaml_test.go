@@ -112,6 +112,9 @@ func Test_ingressDisabled(t *testing.T) {
 		{args: []string{"--disable=traefik", "--version=3"}, want: true},
 		{args: []string{}, want: false},
 		{args: []string{"--disable", "traefik", "--one=two"}, want: true},
+		{args: []string{"--disable=coredns,servicelb,traefik"}, want: true},
+		{args: []string{"--disable", "coredns,traefik"}, want: true},
+		{args: []string{"--disable=coredns,servicelb"}, want: false},
 	}
 	for i, tt := range tests {
 		t.Run(strconv.Itoa(i+1), func(t *testing.T) {
