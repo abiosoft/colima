@@ -69,8 +69,12 @@ func (d *defaultWatcher) Watch(ctx context.Context, dirs []string, mod chan<- mo
 					continue
 				}
 
-				// send modification event
-				mod <- modEvent{path: path, FileMode: stat.Mode()}
+				// send modification event, unless shutting down
+				if !sendModEvent(ctx, mod, modEvent{path: path, FileMode: stat.Mode()}) {
+					notify.Stop(c)
+					log.Trace("stopping watcher")
+					return
+				}
 			}
 		}
 	}(ctx, c, mod)
@@ -79,3 +83,15 @@ func (d *defaultWatcher) Watch(ctx context.Context, dirs []string, mod chan<- mo
 }
 
 var _ dirWatcher = (*defaultWatcher)(nil)
+
+// sendModEvent sends ev on mod, returning false if ctx is done before a
+// receiver is ready. Blocking unconditionally would leak the watcher
+// goroutine on shutdown and panic if the channel were closed meanwhile.
+func sendModEvent(ctx context.Context, mod chan<- modEvent, ev modEvent) bool {
+	select {
+	case mod <- ev:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
