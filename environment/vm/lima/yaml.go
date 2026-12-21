@@ -460,7 +460,15 @@ func checkOverlappingMounts(mounts []config.Mount) error {
 
 // disableHas checks if the provided feature is indeed found in the disable configuration slice.
 func ingressDisabled(disableFlags []string) bool {
-	disabled := func(s string) bool { return s == "traefik" || s == "ingress" }
+	disabled := func(s string) bool {
+		// the value can be a comma-separated list e.g. coredns,servicelb,traefik
+		for _, v := range strings.Split(s, ",") {
+			if v = strings.TrimSpace(v); v == "traefik" || v == "ingress" {
+				return true
+			}
+		}
+		return false
+	}
 	for i, f := range disableFlags {
 		if f == "--disable" {
 			if len(disableFlags)-1 <= i {
