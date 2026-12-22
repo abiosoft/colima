@@ -122,7 +122,7 @@ func (l *limaVM) Start(ctx context.Context, conf config.Config) error {
 
 	// adding it to command chain to execute only after successful startup.
 	a.Add(func() error {
-		l.conf = conf
+		l.rememberConfig(conf)
 		return nil
 	})
 
@@ -137,6 +137,8 @@ func (l *limaVM) resume(ctx context.Context, conf config.Config) error {
 
 	if l.Running(ctx) {
 		log.Println("already running")
+		// keep config in case a restart is needed later in this start
+		l.rememberConfig(conf)
 		return nil
 	}
 
@@ -184,9 +186,21 @@ func (l *limaVM) resume(ctx context.Context, conf config.Config) error {
 		return l.host.Run(limactl, "start", config.CurrentProfile().ID)
 	})
 
+	// adding it to command chain to execute only after successful startup,
+	// mirroring the fresh-create path, so Restart() works on resumed VMs.
+	a.Add(func() error {
+		l.rememberConfig(conf)
+		return nil
+	})
+
 	l.addPostStartActions(a, conf)
 
 	return a.Exec()
+}
+
+// rememberConfig stores the config of a started VM so Restart can reuse it.
+func (l *limaVM) rememberConfig(conf config.Config) {
+	l.conf = conf
 }
 
 func (l limaVM) Running(_ context.Context) bool {
