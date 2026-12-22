@@ -11,16 +11,17 @@ const daemonFile = "/etc/docker/daemon.json"
 const hostGatewayIPKey = "host-gateway-ip"
 
 func getHostGatewayIp(d dockerRuntime, conf map[string]any) (string, error) {
+	// if set by the user, use the user specified value
+	if gip, ok := conf[hostGatewayIPKey].(string); ok && gip != "" {
+		if net.ParseIP(gip) == nil {
+			return "", fmt.Errorf("invalid host gateway IP address: '%s'", gip)
+		}
+		return gip, nil
+	}
 	// get host-gateway ip from the guest
 	ip, err := d.guest.RunOutput("sh", "-c", "grep 'host.lima.internal' /etc/hosts | awk -F' ' '{print $1}'")
 	if err != nil {
 		return "", fmt.Errorf("error retrieving host gateway IP address: %w", err)
-	}
-	// if set by the user, use the user specified value
-	if _, ok := conf[hostGatewayIPKey]; ok {
-		if gip, ok := conf[hostGatewayIPKey].(string); ok {
-			ip = gip
-		}
 	}
 	if net.ParseIP(ip) == nil {
 		return "", fmt.Errorf("invalid host gateway IP address: '%s'", ip)
@@ -52,28 +53,63 @@ func resolveHostProxy(hostProxy, hostGateway string) string {
 	return hostProxy
 }
 
-func (d dockerRuntime) createDaemonFile(conf map[string]any, env map[string]string) error {
-	if conf == nil {
-		conf = map[string]any{}
+// daemonConf returns the configuration to write to daemon.json. It works
+// on a copy so the caller's map keeps host-gateway-ip, which
+// getHostGatewayIp and addHostGateway still need to read afterwards.
+func daemonConf(conf map[string]any) map[string]any {
+	out := make(map[string]any, len(conf))
+	for k, v := range conf {
+		out[k] = v
 	}
 
 	// enable buildkit (if not set by user)
-	if _, ok := conf["features"]; !ok {
-		conf["features"] = map[string]any{
+	if _, ok := out["features"]; !ok {
+		out["features"] = map[string]any{
 			"buildkit":               true,
 			"containerd-snapshotter": true,
 		}
 	}
 
-	// enable cgroupfs for k3s (if not set by user)
-	if _, ok := conf["exec-opts"]; !ok {
-		conf["exec-opts"] = []string{"native.cgroupdriver=cgroupfs"}
-	} else if opts, ok := conf["exec-opts"].([]string); ok {
-		conf["exec-opts"] = append(opts, "native.cgroupdriver=cgroupfs")
+	// enable cgroupfs for k3s. Values from the config file unmarshal as
+	// []any rather than []string, so accept both.
+	const cgroupfs = "native.cgroupdriver=cgroupfs"
+	switch opts := out["exec-opts"].(type) {
+	case nil:
+		out["exec-opts"] = []string{cgroupfs}
+	case []string:
+		out["exec-opts"] = appendCgroupfs(opts, cgroupfs)
+	case []any:
+		strs := make([]string, 0, len(opts))
+		for _, o := range opts {
+			if str, ok := o.(string); ok {
+				strs = append(strs, str)
+			}
+		}
+		out["exec-opts"] = appendCgroupfs(strs, cgroupfs)
 	}
+
 	// remove host-gateway-ip if set by the user
 	// to avoid clash with systemd configuration
-	delete(conf, hostGatewayIPKey)
+	delete(out, hostGatewayIPKey)
+	return out
+}
+
+func appendCgroupfs(opts []string, cgroupfs string) []string {
+	for _, o := range opts {
+		if o == cgroupfs {
+			return opts
+		}
+	}
+	return append(opts, cgroupfs)
+}
+
+func (d dockerRuntime) createDaemonFile(conf map[string]any, env map[string]string) error {
+	if conf == nil {
+		conf = map[string]any{}
+	}
+	// the copy written to daemon.json; conf itself keeps host-gateway-ip
+	// for getHostGatewayIp below and for addHostGateway.
+	out := daemonConf(conf)
 
 	// add proxy vars if set
 	// according to https://docs.docker.com/config/daemon/systemd/#httphttps-proxy
@@ -92,10 +128,10 @@ func (d dockerRuntime) createDaemonFile(conf map[string]any, env map[string]stri
 		if vars.no != "" {
 			proxyConf["no-proxy"] = vars.no
 		}
-		conf["proxies"] = proxyConf
+		out["proxies"] = proxyConf
 	}
 
-	b, err := json.MarshalIndent(conf, "", "  ")
+	b, err := json.MarshalIndent(out, "", "  ")
 	if err != nil {
 		return fmt.Errorf("error marshaling daemon.json: %w", err)
 	}
