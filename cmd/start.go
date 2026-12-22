@@ -73,6 +73,9 @@ Run 'colima template' to set the default configurations or 'colima start --edit'
 			return fmt.Errorf("error in config file: %w", err)
 		}
 
+		// arch, runtime, vmType etc. cannot change after initial setup
+		setFixedConfigs(&conf)
+
 		if app.Active() {
 			if !cli.Prompt("colima is currently running, restart to apply changes") {
 				return nil
@@ -465,6 +468,30 @@ func setFixedConfigs(conf *config.Config) {
 	}
 }
 
+// applySavedConfig merges saved values for flags that were not changed.
+// Zero values in a minimal saved config must not overwrite flag defaults,
+// and a saved disk image must survive a flag-less start.
+func applySavedConfig(conf *config.Config, current config.Config, changed func(string) bool) {
+	if !changed("arch") && current.Arch != "" {
+		conf.Arch = current.Arch
+	}
+	if !changed("disk") && current.Disk > 0 {
+		conf.Disk = current.Disk
+	}
+	if !changed("runtime") && current.Runtime != "" {
+		conf.Runtime = current.Runtime
+	}
+	if !changed("cpus") && current.CPU > 0 {
+		conf.CPU = current.CPU
+	}
+	if !changed("memory") && current.Memory > 0 {
+		conf.Memory = current.Memory
+	}
+	if !changed("disk-image") && current.DiskImage != "" {
+		conf.DiskImage = current.DiskImage
+	}
+}
+
 func prepareConfig(cmd *cobra.Command) {
 	current, err := configmanager.Load()
 	if err != nil {
@@ -535,12 +562,9 @@ func prepareConfig(cmd *cobra.Command) {
 
 	// use current settings for unchanged configs
 	// otherwise may be reverted to their default values.
-	if !cmd.Flag("arch").Changed {
-		startCmdArgs.Arch = current.Arch
-	}
-	if !cmd.Flag("disk").Changed {
-		startCmdArgs.Disk = current.Disk
-	}
+	applySavedConfig(&startCmdArgs.Config, current, func(name string) bool {
+		return cmd.Flag(name).Changed
+	})
 	if !cmd.Flag("root-disk").Changed {
 		if current.RootDisk > 0 {
 			startCmdArgs.RootDisk = current.RootDisk
@@ -558,22 +582,13 @@ func prepareConfig(cmd *cobra.Command) {
 	if !cmd.Flag("k3s-listen-port").Changed && current.Kubernetes.Port > 0 {
 		startCmdArgs.Kubernetes.Port = current.Kubernetes.Port
 	}
-	if !cmd.Flag("runtime").Changed {
-		startCmdArgs.Runtime = current.Runtime
-	}
 	if util.MacOS13OrNewerOnArm() {
 		if !cmd.Flag("model-runner").Changed {
 			startCmdArgs.ModelRunner = current.ModelRunner
 		}
 	}
-	if !cmd.Flag("cpus").Changed {
-		startCmdArgs.CPU = current.CPU
-	}
 	if !cmd.Flag("cpu-type").Changed {
 		startCmdArgs.CPUType = current.CPUType
-	}
-	if !cmd.Flag("memory").Changed {
-		startCmdArgs.Memory = current.Memory
 	}
 	if !cmd.Flag("mount").Changed {
 		startCmdArgs.Mounts = current.Mounts
