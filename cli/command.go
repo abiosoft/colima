@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strconv"
@@ -63,18 +65,37 @@ func quotedArgs(args []string) string {
 	return fmt.Sprintf("%v", q)
 }
 
+// stdin is the input Prompt reads answers from. It is a variable so tests
+// can substitute a fixed reader.
+var stdin io.Reader = os.Stdin
+
 // Prompt prompts for input with a question. It returns true only if answer is y or Y.
+// A missing answer (EOF, bare Enter) is treated as "no", which is the safe
+// default for the destructive actions Prompt usually guards. Callers for
+// which "no" is itself destructive must use PromptWithError instead, so a
+// non-interactive run cannot silently take the destructive branch.
 func Prompt(question string) bool {
+	yes, _ := PromptWithError(question)
+	return yes
+}
+
+// PromptWithError is like Prompt, but reports an error when no answer could
+// be read at all (EOF on a closed or piped stdin). An explicit answer,
+// including a bare Enter selecting the default "no", returns a nil error.
+func PromptWithError(question string) (bool, error) {
 	fmt.Print(question)
 	fmt.Print("? [y/N] ")
 	fmt.Print("\033[0m") // reset all formatting modes (if any) used by the question string
 
 	var answer string
-	_, _ = fmt.Scanln(&answer)
-
-	if answer == "" {
-		return false
+	_, err := fmt.Fscanln(stdin, &answer)
+	if err != nil && answer == "" {
+		if errors.Is(err, io.EOF) {
+			return false, err
+		}
+		// bare Enter: the user explicitly selected the default "no".
+		return false, nil
 	}
 
-	return answer[0] == 'Y' || answer[0] == 'y'
+	return answer != "" && (answer[0] == 'Y' || answer[0] == 'y'), nil
 }
