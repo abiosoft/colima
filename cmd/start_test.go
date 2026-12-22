@@ -195,3 +195,51 @@ func Test_dnsHostsFromFlag(t *testing.T) {
 		})
 	}
 }
+
+func Test_applySavedConfig(t *testing.T) {
+	defaults := config.Config{
+		CPU:     defaultCPU,
+		Disk:    defaultDisk,
+		Memory:  defaultMemory,
+		Arch:    "aarch64",
+		Runtime: "docker",
+	}
+	noneChanged := func(string) bool { return false }
+
+	t.Run("minimal saved config keeps flag defaults", func(t *testing.T) {
+		conf := defaults
+		applySavedConfig(&conf, config.Config{Runtime: "docker"}, noneChanged)
+		if !reflect.DeepEqual(conf, defaults) {
+			t.Errorf("applySavedConfig() = %+v, want defaults %+v", conf, defaults)
+		}
+	})
+
+	t.Run("saved values including disk image are merged", func(t *testing.T) {
+		conf := defaults
+		saved := config.Config{
+			CPU:       4,
+			Disk:      60,
+			Memory:    8,
+			Arch:      "x86_64",
+			Runtime:   "containerd",
+			DiskImage: "/path/to/image.qcow2",
+		}
+		applySavedConfig(&conf, saved, noneChanged)
+		if !reflect.DeepEqual(conf, saved) {
+			t.Errorf("applySavedConfig() = %+v, want %+v", conf, saved)
+		}
+	})
+
+	t.Run("changed flags win over saved values", func(t *testing.T) {
+		conf := defaults
+		conf.Disk = 200
+		conf.DiskImage = "/flag/image.qcow2"
+		saved := config.Config{Disk: 60, DiskImage: "/saved/image.qcow2"}
+		applySavedConfig(&conf, saved, func(name string) bool {
+			return name == "disk" || name == "disk-image"
+		})
+		if conf.Disk != 200 || conf.DiskImage != "/flag/image.qcow2" {
+			t.Errorf("applySavedConfig() = %+v, want flag values kept", conf)
+		}
+	})
+}
