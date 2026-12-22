@@ -91,7 +91,13 @@ func (c *incusRuntime) Provision(ctx context.Context) error {
 		emptyDisk = false
 		// previous disk exists
 		// ignore storage, recovery would be attempted later
-		recoverStorage = cli.Prompt("existing Incus data found, would you like to recover the storage pool(s)")
+		// "no" here discards the existing disk, so EOF (non-interactive
+		// start) must abort instead of being read as consent to wipe.
+		recover, err := cli.PromptWithError("existing Incus data found, would you like to recover the storage pool(s)")
+		if err != nil {
+			return fmt.Errorf("cannot ask whether to recover existing Incus storage pool(s), aborting without discarding the disk: %w", err)
+		}
+		recoverStorage = recover
 	}
 
 	var value struct {
@@ -133,7 +139,11 @@ func (c *incusRuntime) Provision(ctx context.Context) error {
 		if err := c.recoverDisk(ctx); err != nil {
 			log.Warnln(err)
 
-			if cli.Prompt("recovery failed for default storage pool, try again") {
+			retry, err := cli.PromptWithError("recovery failed for default storage pool, try again")
+			if err != nil {
+				return fmt.Errorf("cannot ask whether to retry Incus storage pool recovery, aborting without discarding the disk: %w", err)
+			}
+			if retry {
 				continue
 			}
 
