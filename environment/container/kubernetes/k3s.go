@@ -160,7 +160,7 @@ func installK3sCluster(
 	}, k3sArgs...)
 
 	a.Retry("waiting for VM IP address", time.Second*5, 4, func(retryCount int) error {
-		ipAddress := limautil.IPAddress(config.CurrentProfile().ID)
+		ipAddress := limautil.ReachableIPAddress(config.CurrentProfile().ID)
 		if ipAddress == "" {
 			return fmt.Errorf("no IP address assigned to network interface")
 		}

@@ -36,6 +36,48 @@ func IPAddress(profileID string) string {
 	return fallback
 }
 
+// ReachableIPAddress returns the address k3s should advertise for profile.
+//
+// Unlike IPAddress it does not hide a not-yet-ready network behind the
+// 127.0.0.1 fallback: when a reachable network address is enabled in the
+// config but the shared network interface has not appeared yet, it returns
+// "" so callers waiting for the VM IP keep retrying instead of installing
+// k3s bound to eth0 with no advertise address. When no reachable address
+// is configured, 127.0.0.1 remains the correct result.
+func ReachableIPAddress(profileID string) string {
+	instance, err := getInstance(profileID)
+	if err != nil {
+		return ""
+	}
+
+	hasInterface := false
+	for _, n := range instance.Network {
+		if n.Interface == NetInterface {
+			hasInterface = true
+			break
+		}
+	}
+
+	networkAddress := false
+	if conf, err := instance.Config(); err == nil {
+		networkAddress = conf.Network.Address
+	}
+
+	return resolveReachableIPAddress(hasInterface, networkAddress, func() string {
+		return getIPAddress(profileID, NetInterface)
+	})
+}
+
+func resolveReachableIPAddress(hasInterface, networkAddressEnabled bool, lookup func() string) string {
+	if hasInterface {
+		return lookup()
+	}
+	if networkAddressEnabled {
+		return ""
+	}
+	return "127.0.0.1"
+}
+
 // InternalIPAddress returns the internal IP address for the profile.
 func InternalIPAddress(profileID string) string {
 	return getIPAddress(profileID, "eth0")
