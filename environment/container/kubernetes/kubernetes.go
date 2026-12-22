@@ -92,9 +92,6 @@ func (c kubernetesRuntime) setConfig(conf config.Kubernetes) error {
 func (c *kubernetesRuntime) Provision(ctx context.Context) error {
 	log := c.Logger(ctx)
 	a := c.Init(ctx)
-	if c.Running(ctx) {
-		return nil
-	}
 
 	appConf, ok := ctx.Value(config.CtxKey()).(config.Config)
 	runtime := appConf.Runtime
@@ -111,6 +108,27 @@ func (c *kubernetesRuntime) Provision(ctx context.Context) error {
 		// this ensure if `version` tag in `kubernetes` section in yaml is empty,
 		// it should assign with the `DefaultVersion` for the baseURL
 		conf.Version = DefaultVersion
+	}
+
+	if c.Running(ctx) {
+		// k3s is a systemd-enabled service, so it is usually already
+		// running when Provision is called after a VM boot. Only skip
+		// provisioning when the desired config matches what was last
+		// provisioned; otherwise version/args/port changes would be
+		// silently ignored.
+		runtimeUnchanged := true
+		if ok {
+			if currentRuntime := c.runtime(); currentRuntime != "" && currentRuntime != runtime {
+				runtimeUnchanged = false
+			}
+		}
+		if runtimeUnchanged && kubernetesConfigEqual(c.config(), conf) {
+			return nil
+		}
+		a.Stage("kubernetes config changed, restarting k3s")
+		a.Add(func() error {
+			return c.guest.Run("sudo", "systemctl", "stop", "k3s.service")
+		})
 	}
 
 	if c.isVersionInstalled(conf.Version) {
@@ -144,6 +162,35 @@ func (c *kubernetesRuntime) Provision(ctx context.Context) error {
 	a.Add(func() error { return c.setConfig(conf) })
 
 	return a.Exec()
+}
+
+// kubernetesConfigEqual reports whether the desired kubernetes config
+// matches the config stored at the last successful provision. An empty
+// version means the default version, and a zero desired port means
+// "unspecified" (the previously assigned port is kept), so neither counts
+// as a change on its own.
+func kubernetesConfigEqual(stored, desired config.Kubernetes) bool {
+	if stored.Version == "" {
+		stored.Version = DefaultVersion
+	}
+	if desired.Version == "" {
+		desired.Version = DefaultVersion
+	}
+	if stored.Version != desired.Version {
+		return false
+	}
+	if desired.Port > 0 && stored.Port != desired.Port {
+		return false
+	}
+	if len(stored.K3sArgs) != len(desired.K3sArgs) {
+		return false
+	}
+	for i := range stored.K3sArgs {
+		if stored.K3sArgs[i] != desired.K3sArgs[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func (c kubernetesRuntime) Start(ctx context.Context) error {

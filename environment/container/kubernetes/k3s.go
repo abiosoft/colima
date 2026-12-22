@@ -202,6 +202,18 @@ func installK3sCluster(
 // getPortNumber retrieves the previously set port number.
 // If missing, an available random port is set and return.
 func getPortNumber(guest environment.GuestActions, k3sListenPort int) (int, error) {
+	// an explicitly configured port wins over the previously set one,
+	// otherwise --k3s-listen-port changes are silently ignored after
+	// the first start
+	if k3sListenPort > 0 {
+		if port, err := strconv.Atoi(guest.Get(listenPortKey)); err != nil || port != k3sListenPort {
+			if err := guest.Set(listenPortKey, strconv.Itoa(k3sListenPort)); err != nil {
+				return 0, err
+			}
+		}
+		return k3sListenPort, nil
+	}
+
 	// port previously set, reuse it
 	if port, err := strconv.Atoi(guest.Get(listenPortKey)); err == nil && port > 0 {
 		return port, nil
@@ -213,14 +225,8 @@ func getPortNumber(guest environment.GuestActions, k3sListenPort int) (int, erro
 		return 6443, nil
 	}
 
-	var port int
-	if k3sListenPort > 0 {
-		// template configured port
-		port = k3sListenPort
-	} else {
-		// new instance, assign random port
-		port = util.RandomAvailablePort()
-	}
+	// new instance, assign random port
+	port := util.RandomAvailablePort()
 
 	if err := guest.Set(listenPortKey, strconv.Itoa(port)); err != nil {
 		return 0, err
