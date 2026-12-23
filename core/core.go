@@ -22,13 +22,14 @@ type (
 
 // SetupBinfmt downloads and install binfmt
 func SetupBinfmt(host hostActions, guest guestActions, arch environment.Arch) error {
-	qemuArch := environment.AARCH64
+	archs := environment.AARCH64.GoArch()
 	if arch.Value().GoArch() == "arm64" {
-		qemuArch = environment.X8664
+		// i386 is only foreign on arm64, x86_64 runs it natively
+		archs = "386," + environment.X8664.GoArch()
 	}
 
 	install := func() error {
-		if err := guest.Run("sh", "-c", "sudo QEMU_PRESERVE_ARGV0=1 /usr/bin/binfmt --install 386,"+qemuArch.GoArch()); err != nil {
+		if err := guest.Run("sh", "-c", "sudo QEMU_PRESERVE_ARGV0=1 /usr/bin/binfmt --install "+archs); err != nil {
 			return fmt.Errorf("error installing binfmt: %w", err)
 		}
 		return nil
