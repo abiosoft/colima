@@ -36,6 +36,17 @@ func TestRestart(t *testing.T) {
 	assertArgs(t, g.lastArgs, []string{"sudo", "systemctl", "restart", "containerd.service"})
 }
 
+func TestReload(t *testing.T) {
+	g := &mockGuest{}
+	s := New(g)
+
+	if err := s.Reload("docker.service"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	assertArgs(t, g.lastArgs, []string{"sudo", "systemctl", "reload", "docker.service"})
+}
+
 func TestStop(t *testing.T) {
 	tests := []struct {
 		name     string
