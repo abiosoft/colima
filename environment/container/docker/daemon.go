@@ -1,10 +1,14 @@
 package docker
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net"
 	"net/url"
+	"strings"
+	"time"
 )
 
 const daemonFile = "/etc/docker/daemon.json"
@@ -135,3 +139,86 @@ LimitNOFILE=infinity
 ExecStart=
 ExecStart=/usr/bin/dockerd -H fd:// --containerd=/run/containerd/containerd.sock --host-gateway-ip=%s
 `
+
+// stopWithoutLiveRestore stops the docker service so that dockerd stops the running
+// containers itself, with their stop signal and stop timeout.
+//
+// With live-restore enabled, dockerd leaves the containers running when it stops, and the
+// guest shutdown then kills them within whatever remains of the VM's stop timeout. So
+// live-restore is turned off in the running daemon first, and daemon.json is put back once
+// dockerd has stopped, for a VM later started without colima.
+func (d dockerRuntime) stopWithoutLiveRestore(ctx context.Context) error {
+	log := d.Logger(ctx)
+
+	original, err := d.guest.Read(daemonFile)
+	if err != nil {
+		// no daemon.json, so no live-restore
+		return d.systemctl.Stop("docker.service", false)
+	}
+	disabled, ok, err := disableLiveRestore([]byte(original))
+	if err != nil {
+		log.Warnln(fmt.Errorf("error parsing %s: %w", daemonFile, err))
+	}
+	if !ok {
+		return d.systemctl.Stop("docker.service", false)
+	}
+
+	if err := d.guest.Write(daemonFile, disabled); err != nil {
+		log.Warnln(fmt.Errorf("error disabling live-restore: %w", err))
+		return d.systemctl.Stop("docker.service", false)
+	}
+	if err := d.applyLiveRestoreOff(); err != nil {
+		log.Warnln(fmt.Errorf("error disabling live-restore, containers may not be stopped gracefully: %w", err))
+	}
+
+	stopErr := d.systemctl.Stop("docker.service", false)
+
+	if err := d.guest.Write(daemonFile, []byte(original)); err != nil {
+		log.Warnln(fmt.Errorf("error restoring %s: %w", daemonFile, err))
+	}
+	return stopErr
+}
+
+// liveRestorePollInterval and liveRestorePolls bound the wait for dockerd to apply a reload.
+var (
+	liveRestorePollInterval = 500 * time.Millisecond
+	liveRestorePolls        = 10
+)
+
+// applyLiveRestoreOff reloads dockerd and waits until it reports live-restore disabled.
+// `systemctl reload docker` only sends SIGHUP: dockerd applies the change afterwards, or
+// logs an error and keeps its configuration.
+func (d dockerRuntime) applyLiveRestoreOff() error {
+	if err := d.systemctl.Reload("docker.service"); err != nil {
+		return err
+	}
+	for i := 0; i < liveRestorePolls; i++ {
+		out, err := d.guest.RunOutput("sudo", "docker", "info", "--format", "{{.LiveRestoreEnabled}}")
+		if err == nil && strings.TrimSpace(out) == "false" {
+			return nil
+		}
+		time.Sleep(liveRestorePollInterval)
+	}
+	return fmt.Errorf("dockerd still reports live-restore enabled after reload")
+}
+
+// disableLiveRestore returns daemon.json with live-restore set to false, and whether
+// live-restore was enabled. The key is kept, as dockerd only reloads options that are
+// present in the file.
+func disableLiveRestore(daemonJSON []byte) ([]byte, bool, error) {
+	var conf map[string]any
+	dec := json.NewDecoder(bytes.NewReader(daemonJSON))
+	dec.UseNumber() // keep numbers as written
+	if err := dec.Decode(&conf); err != nil {
+		return nil, false, err
+	}
+	if enabled, _ := conf["live-restore"].(bool); !enabled {
+		return nil, false, nil
+	}
+	conf["live-restore"] = false
+	b, err := json.MarshalIndent(conf, "", "  ")
+	if err != nil {
+		return nil, false, err
+	}
+	return b, true, nil
+}

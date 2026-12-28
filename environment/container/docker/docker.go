@@ -115,7 +115,10 @@ func (d dockerRuntime) Stop(ctx context.Context, force bool) error {
 		if !d.Running(ctx) {
 			return nil
 		}
-		return d.systemctl.Stop("docker.service", force)
+		if force {
+			return d.systemctl.Stop("docker.service", true)
+		}
+		return d.stopWithoutLiveRestore(ctx)
 	})
 
 	// clear docker context settings

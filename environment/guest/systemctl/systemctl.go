@@ -32,6 +32,11 @@ func (s Systemctl) Restart(service string) error {
 	return s.runner.Run("sudo", "systemctl", "restart", service)
 }
 
+// Reload asks a systemd service to reload its configuration.
+func (s Systemctl) Reload(service string) error {
+	return s.runner.Run("sudo", "systemctl", "reload", service)
+}
+
 // Stop stops a systemd service. If force is true, it is killed immediately without graceful shutdown.
 func (s Systemctl) Stop(service string, force bool) error {
 	verb := "stop"
