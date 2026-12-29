@@ -9,6 +9,7 @@ import (
 	"github.com/abiosoft/colima/daemon"
 	"github.com/abiosoft/colima/daemon/process/inotify"
 	"github.com/abiosoft/colima/daemon/process/vmnet"
+	"github.com/abiosoft/colima/environment/container/docker"
 	"github.com/abiosoft/colima/environment/vm/lima/limaconfig"
 	"github.com/abiosoft/colima/util"
 )
@@ -28,8 +29,13 @@ func (l *limaVM) startDaemon(ctx context.Context, conf config.Config) (context.C
 	conf.Network.Address = conf.Network.Address && useVmnet
 
 	// limited to macOS (with vmnet required)
-	// or with inotify enabled
-	if !util.MacOS() || (!conf.MountINotify && !conf.Network.Address) {
+	// or with inotify / idle timeout enabled
+	idleTimeout, idleErr := conf.IdleTimeoutDuration()
+	if idleErr != nil {
+		return ctx, idleErr
+	}
+	useIdle := idleTimeout > 0 && conf.Runtime == docker.Name && !conf.Kubernetes.Enabled
+	if !util.MacOS() || (!conf.MountINotify && !conf.Network.Address && !useIdle) {
 		return ctx, nil
 	}
 
@@ -90,7 +96,7 @@ func (l *limaVM) startDaemon(ctx context.Context, conf config.Config) (context.C
 
 	statusKey := struct{ key string }{key: "daemonStatus"}
 	// delay to ensure that the processes have started
-	if conf.Network.Address || conf.MountINotify {
+	if conf.Network.Address || conf.MountINotify || useIdle {
 		a.Retry("", time.Second*1, 15, func(i int) error {
 			s, err := l.daemon.Running(ctx, conf)
 			ctx = context.WithValue(ctx, statusKey, s)

@@ -210,6 +210,12 @@ mountType: sshfs
 # NOTE: this is experimental.
 mountInotify: false
 
+# Automatically stop the VM when no Docker containers are running for this
+# duration (e.g. 15m, 1h). Empty or "0" disables auto-stop.
+# Only supported for the docker runtime without Kubernetes.
+# Default: ""
+idleTimeout: ""
+
 # The CPU type for the virtual machine (requires vmType `qemu`).
 # Options available for host emulation can be checked with: `qemu-system-$(arch) -cpu help`.
 # Instructions are also supported by appending to the cpu type e.g. "qemu64,+ssse3".

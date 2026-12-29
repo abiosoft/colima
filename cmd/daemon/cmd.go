@@ -5,13 +5,16 @@ import (
 	"net"
 	"time"
 
+	"github.com/abiosoft/colima/cli"
 	"github.com/abiosoft/colima/cmd/root"
 	"github.com/abiosoft/colima/config"
 	"github.com/abiosoft/colima/daemon/process"
+	"github.com/abiosoft/colima/daemon/process/idle"
 	"github.com/abiosoft/colima/daemon/process/inotify"
 	"github.com/abiosoft/colima/daemon/process/vmnet"
 	"github.com/abiosoft/colima/environment/host"
 	"github.com/abiosoft/colima/environment/vm/lima"
+	"github.com/abiosoft/colima/util/osutil"
 	"github.com/spf13/cobra"
 )
 
@@ -44,6 +47,20 @@ var startCmd = &cobra.Command{
 				Dirs:         daemonArgs.inotify.dirs,
 			}
 			ctx = context.WithValue(ctx, inotify.CtxKeyArgs(), args)
+		}
+		if daemonArgs.idle.timeout > 0 {
+			profile := config.CurrentProfile().ShortName
+			processes = append(processes, idle.New())
+			idleArgs := idle.Args{
+				Timeout: daemonArgs.idle.timeout,
+				Socket:  daemonArgs.idle.socket,
+				Stop: func(context.Context) error {
+					// Run detached: `colima stop` sends SIGTERM to this daemon and waits for it to exit.
+					// Blocking on Run() would deadlock RunProcesses' shutdown wait.
+					return cli.Command(osutil.Executable(), "stop", profile).Start()
+				},
+			}
+			ctx = context.WithValue(ctx, idle.CtxKeyArgs(), idleArgs)
 		}
 
 		return start(ctx, processes)
@@ -92,6 +109,10 @@ var daemonArgs struct {
 		dirs    []string
 		runtime string
 	}
+	idle struct {
+		timeout time.Duration
+		socket  string
+	}
 
 	verbose bool
 }
@@ -113,4 +134,6 @@ func init() {
 	startCmd.Flags().BoolVar(&daemonArgs.inotify.enabled, "inotify", false, "start inotify")
 	startCmd.Flags().StringSliceVar(&daemonArgs.inotify.dirs, "inotify-dir", nil, "set inotify directories")
 	startCmd.Flags().StringVar(&daemonArgs.inotify.runtime, "inotify-runtime", "docker", "set runtime")
+	startCmd.Flags().DurationVar(&daemonArgs.idle.timeout, "idle-timeout", 0, "stop VM after being idle for this duration")
+	startCmd.Flags().StringVar(&daemonArgs.idle.socket, "idle-socket", "", "docker socket path for idle watcher")
 }
