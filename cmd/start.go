@@ -280,6 +280,9 @@ func init() {
 
 	// download options
 	startCmd.Flags().StringVar(&startCmdArgs.Flags.Downloader, "downloader", downloader.DownloaderNative, "downloader to use (native, curl)")
+
+	// resource saver
+	startCmd.Flags().StringVar(&startCmdArgs.IdleTimeout, "idle-timeout", "", "stop the VM after being idle for this duration (e.g. 15m, Docker only)")
 }
 
 func dnsHostsFromFlag(hosts []string) map[string]string {
@@ -583,6 +586,9 @@ func prepareConfig(cmd *cobra.Command) {
 	}
 	if !cmd.Flag("mount-inotify").Changed {
 		startCmdArgs.MountINotify = current.MountINotify
+	}
+	if !cmd.Flag("idle-timeout").Changed {
+		startCmdArgs.IdleTimeout = current.IdleTimeout
 	}
 	if !cmd.Flag("ssh-agent").Changed {
 		startCmdArgs.ForwardAgent = current.ForwardAgent

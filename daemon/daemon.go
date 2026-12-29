@@ -7,9 +7,11 @@ import (
 	"github.com/abiosoft/colima/cli"
 	"github.com/abiosoft/colima/config"
 	"github.com/abiosoft/colima/daemon/process"
+	"github.com/abiosoft/colima/daemon/process/idle"
 	"github.com/abiosoft/colima/daemon/process/inotify"
 	"github.com/abiosoft/colima/daemon/process/vmnet"
 	"github.com/abiosoft/colima/environment"
+	"github.com/abiosoft/colima/environment/container/docker"
 	"github.com/abiosoft/colima/util"
 	"github.com/abiosoft/colima/util/fsutil"
 	"github.com/abiosoft/colima/util/osutil"
@@ -126,6 +128,14 @@ func (l processManager) Start(ctx context.Context, conf config.Config) error {
 			args = append(args, "--inotify-dir", p)
 		}
 	}
+	if idleEnabled(conf) {
+		timeout, err := conf.IdleTimeoutDuration()
+		if err != nil {
+			return err
+		}
+		args = append(args, "--idle-timeout", timeout.String())
+		args = append(args, "--idle-socket", docker.HostSocketFile())
+	}
 
 	if cli.Settings.Verbose {
 		args = append(args, "--very-verbose")
@@ -151,6 +161,17 @@ func processesFromConfig(conf config.Config) []process.Process {
 	if conf.MountINotify {
 		processes = append(processes, inotify.New())
 	}
+	if idleEnabled(conf) {
+		processes = append(processes, idle.New())
+	}
 
 	return processes
+}
+
+func idleEnabled(conf config.Config) bool {
+	if conf.Runtime != docker.Name || conf.Kubernetes.Enabled {
+		return false
+	}
+	d, err := conf.IdleTimeoutDuration()
+	return err == nil && d > 0
 }

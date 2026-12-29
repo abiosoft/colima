@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"net"
+	"time"
 
 	"github.com/abiosoft/colima/util"
 	"github.com/abiosoft/colima/util/osutil"
@@ -74,6 +75,10 @@ type Config struct {
 
 	// provision scripts
 	Provision []Provision `yaml:"provision,omitempty"`
+
+	// IdleTimeout automatically stops the VM after being idle for this duration
+	// (e.g. "15m"). Empty or "0" disables auto-stop.
+	IdleTimeout string `yaml:"idleTimeout,omitempty"`
 }
 
 // Kubernetes is kubernetes configuration
@@ -144,6 +149,22 @@ func (c Config) AutoActivate() bool {
 
 // Empty checks if the configuration is empty.
 func (c Config) Empty() bool { return c.Runtime == "" } // this may be better but not really needed.
+
+// IdleTimeoutDuration parses IdleTimeout into a time.Duration.
+// Empty or "0" disables idle auto-stop and returns 0.
+func (c Config) IdleTimeoutDuration() (time.Duration, error) {
+	if c.IdleTimeout == "" || c.IdleTimeout == "0" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(c.IdleTimeout)
+	if err != nil {
+		return 0, fmt.Errorf("invalid idleTimeout %q: %w", c.IdleTimeout, err)
+	}
+	if d < 0 {
+		return 0, fmt.Errorf("invalid idleTimeout %q: duration must be non-negative", c.IdleTimeout)
+	}
+	return d, nil
+}
 
 func (c Config) DriverLabel() string {
 	if util.MacOS13OrNewer() && c.VMType == "vz" {
