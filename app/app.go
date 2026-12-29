@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,6 +26,7 @@ import (
 	"github.com/abiosoft/colima/store"
 	"github.com/abiosoft/colima/util"
 	"github.com/docker/go-units"
+	"github.com/google/shlex"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -678,7 +680,8 @@ func generateSSHConfig(modifySSHConfig bool) error {
 		return nil
 	}
 
-	includeLine := "Include " + sshFileColima
+	// quoted, the path may contain spaces or quotes
+	includeLine := "Include " + strconv.Quote(sshFileColima)
 
 	sshFileSystem := filepath.Join(util.HomeDir(), ".ssh", "config")
 
@@ -701,34 +704,8 @@ func generateSSHConfig(modifySSHConfig bool) error {
 		return fmt.Errorf("error reading ssh config: %w", err)
 	}
 
-	scanner := bufio.NewScanner(bytes.NewReader(sshContent))
-	for scanner.Scan() {
-		words := strings.Fields(scanner.Text())
-
-		// empty line
-		if len(words) == 0 {
-			continue
-		}
-
-		// comment
-		if strings.HasPrefix(words[0], "#") {
-			continue
-		}
-
-		// not an include line
-		if len(words) < 2 {
-			continue
-		}
-
-		if words[0] == "Include" {
-			sshConfig := words[1]
-			sshConfig = strings.Replace(sshConfig, "~/", "$HOME/", 1)
-			sshConfig = os.ExpandEnv(sshConfig)
-			if sshConfig == sshFileColima {
-				// already present
-				return nil
-			}
-		}
+	if sshConfigIncluded(sshContent, sshFileColima) {
+		return nil
 	}
 
 	// not found, prepend file
@@ -736,4 +713,27 @@ func generateSSHConfig(modifySSHConfig bool) error {
 		return fmt.Errorf("error modifying %s: %w", sshFileSystem, err)
 	}
 	return nil
+}
+
+// sshConfigIncluded returns if file is included in the ssh config content.
+func sshConfigIncluded(content []byte, file string) bool {
+	scanner := bufio.NewScanner(bytes.NewReader(content))
+	for scanner.Scan() {
+		// ssh splits arguments like a shell, quotes and comments included
+		words, err := shlex.Split(scanner.Text())
+		if err != nil || len(words) < 2 {
+			continue
+		}
+
+		if words[0] == "Include" {
+			sshConfig := words[1]
+			sshConfig = strings.Replace(sshConfig, "~/", "$HOME/", 1)
+			sshConfig = os.ExpandEnv(sshConfig)
+			if sshConfig == file {
+				return true
+			}
+		}
+	}
+
+	return false
 }
