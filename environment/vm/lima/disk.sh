@@ -29,9 +29,12 @@ if findmnt --noheadings --mountpoint "$MOUNT_POINT" >/dev/null 2>&1; then
 fi
 
 {{ if .Format }}
-echo 'type=83' | sudo sfdisk "$DISK"
-mkfs.ext4 "$DISK_PART"
-e2label "$DISK_PART" "$DISK_LABEL"
+blkid -p "$DISK" >/dev/null
+if [ "$?" -eq 2 ]; then
+	echo 'type=83' | sudo sfdisk "$DISK" || exit 1
+	mkfs.ext4 "$DISK_PART" || exit 1
+	e2label "$DISK_PART" "$DISK_LABEL"
+fi
 {{ end }}
 
 # mount disk
