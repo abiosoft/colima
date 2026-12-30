@@ -1,8 +1,14 @@
 package inotify
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
+
+	"github.com/sirupsen/logrus"
 )
 
 func Test_syncEventCmd(t *testing.T) {
@@ -29,4 +35,48 @@ func Test_syncEventCmd(t *testing.T) {
 			}
 		})
 	}
+}
+
+func Test_defaultWatcher_childThenParentKeepsReceivingEvents(t *testing.T) {
+	parent := t.TempDir()
+	child := filepath.Join(parent, "docker", "nginx")
+	if err := os.MkdirAll(child, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(parent, "app.txt")
+	if err := os.WriteFile(target, []byte("initial\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	w := &defaultWatcher{log: logrus.NewEntry(logrus.New())}
+	mod := make(chan modEvent, 16)
+
+	// First watch only the subdirectory, then cancel it and watch the parent
+	// directory (matching the sequence in #1666).
+	ctx1, cancel1 := context.WithCancel(t.Context())
+	if err := w.Watch(ctx1, []string{child}, mod); err != nil {
+		t.Fatal(err)
+	}
+	cancel1()
+
+	ctx2, cancel2 := context.WithCancel(t.Context())
+	defer cancel2()
+	if err := w.Watch(ctx2, []string{parent}, mod); err != nil {
+		t.Fatal(err)
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if err := os.WriteFile(target, []byte("updated\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case ev := <-mod:
+			if ev.path == target {
+				return
+			}
+		case <-time.After(150 * time.Millisecond):
+		}
+	}
+	t.Fatalf("expected modification event for %s after switching watch from child to parent", target)
 }

@@ -67,8 +67,10 @@ func (f *inotifyProcess) handleEvents(ctx context.Context, watcher dirWatcher) e
 			currentVols = vols
 
 			if cancel := cancelWatch; cancel != nil {
-				// delay a bit to avoid zero downtime
-				time.AfterFunc(time.Second*1, cancel)
+				// Stop the previous watcher before starting the next one so
+				// rjeczalik/notify never overlaps a parent watch with a child
+				// watch (see #1666).
+				cancel()
 			}
 
 			ctx, cancel := context.WithCancel(ctx)
